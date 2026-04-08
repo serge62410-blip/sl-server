@@ -1,0 +1,106 @@
+// server.js - Serveur externe pour SL avec anti-triche et reset
+const express = require("express");
+const bodyParser = require("body-parser");
+const app = express();
+app.use(bodyParser.json());
+
+const PORT = process.env.PORT || 3000;
+
+// --- STOCKAGE ---
+let avatars = {};   // key: {xp, level, name}
+let seated = [];    // avatars assis
+let xpMultiplier = 1;
+let users = ["shared_secret"]; // clés HUD autorisées
+
+// --- UTILITAIRE ---
+function checkSecret(req) {
+    const secret = req.headers["x-secret"];
+    return users.includes(secret);
+}
+
+// --- SIT / UNSIT ---
+app.post("/avatar/:key", (req, res) => {
+    if(!checkSecret(req)) return res.status(403).json({error:"Not allowed"});
+    const key = req.params.key;
+    const { action, name } = req.body;
+
+    if(action === "SIT") {
+        if(!seated.includes(key)) seated.push(key);
+        if(!avatars[key]) avatars[key] = {xp:0, level:1, name: name || key};
+    } else if(action === "UNSIT") {
+        seated = seated.filter(k => k !== key);
+    }
+
+    res.json({status:"ok"});
+});
+
+// --- GET avatar stats pour HUD ---
+app.get("/avatar/:key", (req, res) => {
+    if(!checkSecret(req)) return res.status(403).json({error:"Not allowed"});
+    const key = req.params.key;
+    const data = avatars[key] || {xp:0, level:1, name:key};
+    res.json(data);
+});
+
+// --- MULTIPLICATEUR XP ---
+app.post("/xp_multiplier", (req, res) => {
+    const { multiplier, adminKey } = req.body;
+    if(!checkSecret({headers: {"x-secret": adminKey}})) return res.status(403).json({error:"Not allowed"});
+    if(multiplier === 1 || multiplier === 2) xpMultiplier = multiplier;
+    res.json({status:"ok", xpMultiplier});
+});
+
+// --- RESET GLOBAL ---
+app.post("/reset", (req,res) => {
+    const { adminKey } = req.body;
+    if(!checkSecret({headers: {"x-secret": adminKey}})) return res.status(403).json({error:"Not allowed"});
+    for(const key in avatars) {
+        avatars[key].xp = 0;
+        avatars[key].level = 1;
+    }
+    console.log("🚨 RESET global : tous les avatars remis à 0 XP et Level 1");
+    res.json({status:"ok"});
+});
+
+// --- DISTRIBUTION XP AUTOMATIQUE ---
+function distributeXP() {
+    if(seated.length < 2) {
+        seated.forEach(av => {
+            console.log(`ANTI-TRICHE: ${avatars[av]?.name || av} pas assez d'assis`);
+            console.log(`MODE|0|0|${av}|❌ Vous devez être au moins 2 assis`);
+        });
+        return;
+    }
+
+    seated.forEach(av => {
+        const baseGain = 5;
+        const gain = baseGain * xpMultiplier;
+        avatars[av].xp += gain;
+        if(avatars[av].xp >= 100) {
+            avatars[av].xp -= 100;
+            avatars[av].level += 1;
+        }
+        console.log(`MODE|${avatars[av].xp}|${avatars[av].level}|${av}|✅ +${gain} XP`);
+    });
+}
+setInterval(distributeXP, 30000);
+
+// --- TOP 10 ---
+app.get("/top", (req, res) => {
+    if(!checkSecret(req)) return res.status(403).json({error:"Not allowed"});
+    const sorted = Object.entries(avatars)
+        .map(([k,v]) => [v.name || k, v.xp, v.level])
+        .sort((a,b) => (b[2]*100 + b[1]) - (a[2]*100 + a[1]))
+        .slice(0,10);
+    res.json(sorted);
+});
+
+// --- AJOUT UTILISATEUR ---
+app.post("/add_user", (req, res) => {
+    const { newKey, adminKey } = req.body;
+    if(!checkSecret({headers: {"x-secret": adminKey}})) return res.status(403).json({error:"Not allowed"});
+    if(newKey && !users.includes(newKey)) users.push(newKey);
+    res.json({status:"ok", users});
+});
+
+app.listen(PORT, () => console.log(`Server running on port ${PORT}, XP x${xpMultiplier}`));
