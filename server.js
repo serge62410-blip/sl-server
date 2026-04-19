@@ -3,7 +3,7 @@ const app = express();
 
 app.use(express.json());
 
-const SECRET = "12345"; // change si tu veux
+//const SECRET = "12345"; // change si tu veux
 
 let avatars = {};
 
@@ -19,7 +19,7 @@ app.use((req, res, next) => {
 app.get("/avatar/:id", (req, res) => {
     const id = req.params.id;
 
-    if (!avatars[id]) {
+   // if (!avatars[id]) {
         avatars[id] = { xp: 0, level: 1 };
     }
 
